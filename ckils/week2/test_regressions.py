@@ -4360,35 +4360,63 @@ class TranslateBubbleTests(unittest.TestCase):
             rule_engine.content_decision.pop(thread, None)
 
 
-class DialogFileNamesTests(unittest.TestCase):
-    """Found live 2026-11-01 22:19: a file "Open" dialog flipped six times in
-    13 seconds between its Hebrew file names and the English shortcuts in its
-    side panel. A dialog showing a file list is judged by its file names."""
+class LeaveAloneTests(unittest.TestCase):
+    """Measured 2026-11-08 to 11-13: on the desktop, its icon labels ("Visual
+    Studio Code") were read as English and the user switched straight back to
+    Hebrew 4 times; in file Open/Save dialogs, decisions were undone 4 times
+    out of 6. CKILS now leaves those windows alone: no read, no switch."""
 
-    def _decide(self, names):
-        control = _FakeControl(rect=_FakeRect(100, 100, 900, 700), name="")
-        with patch.object(rule_engine.win32gui, "GetForegroundWindow", return_value=5), \
-             patch.object(rule_engine.auto, "GetFocusedControl", return_value=control), \
-             patch.object(rule_engine, "_is_file_explorer", return_value=False), \
-             patch.object(rule_engine, "_is_dialog", return_value=True), \
-             patch.object(rule_engine, "_explorer_file_names", return_value=names), \
-             patch.object(rule_engine, "read_region", return_value="DB Browser Visual Studio (SQLite) Code") as ocr, \
-             patch.object(rule_engine.interface_text, "is_interface_text", return_value=False), \
-             patch.object(rule_engine.interface_text, "record"):
-            rule_engine._last_read.clear()
-            result = rule_engine.decide_with_content(5, None, "Open", "chrome.exe", thread_id=6)
-        return result, ocr
+    def _classes(self, top, file_view=True):
+        children = {77: "DUIViewWndClassName"} if file_view else {78: "Button"}
+        def enum(hwnd, callback, extra):
+            for child in children:
+                callback(child, extra)
+        return (patch.object(rule_engine.win32gui, "GetClassName", side_effect=lambda h: children.get(h, top)),
+                patch.object(rule_engine.win32gui, "EnumChildWindows", side_effect=enum))
 
-    def test_file_names_decide(self):
-        (hkl, reason), ocr = self._decide("אישור תקופות ביטוח ומעסיקים\nאישור זכאות שנתי\nריכוז מידע ביטוח וגבייה")
-        self.assertEqual(hkl, rule_engine.Hebrew_HKL)
-        self.assertEqual(reason["source"], "dialog_file_names")
+    def test_desktop_and_file_dialogs_are_left_alone_other_windows_not(self):
+        for top, file_view, expected in (("Progman", False, "the desktop"), ("WorkerW", False, "the desktop"),
+                                         ("#32770", True, "a file dialog"), ("#32770", False, None),
+                                         ("Chrome_WidgetWin_1", True, None)):
+            cls, child = self._classes(top, file_view)
+            with cls, child:
+                self.assertEqual(rule_engine._leave_alone(5, "Open"), expected, (top, file_view))
+        self.assertEqual(rule_engine._leave_alone(5, "‫מתורגם‬"), "excluded window title")
+
+    def test_a_file_dialog_is_not_read(self):
+        cls, child = self._classes("#32770")
+        with cls, child, \
+             patch.object(rule_engine.win32gui, "GetForegroundWindow", return_value=5), \
+             patch.object(rule_engine.auto, "GetFocusedControl") as focused, \
+             patch.object(rule_engine, "read_region") as ocr, \
+             patch.object(rule_engine.skip_logger, "log_skip") as skip:
+            self.assertEqual(rule_engine.decide_with_content(5, None, "Open", "chrome.exe", thread_id=6), (None, None))
+        focused.assert_not_called()
         ocr.assert_not_called()
+        self.assertEqual(skip.call_args.args[4], "a file dialog")
 
-    def test_a_dialog_without_a_file_list_is_read_as_before(self):
-        (hkl, reason), ocr = self._decide("")
-        ocr.assert_called()
-        self.assertNotEqual((reason or {}).get("source"), "dialog_file_names")
+    def test_arriving_on_the_desktop_switches_nothing(self):
+        thread = 7072
+        rule_engine.content_decision[thread] = rule_engine.Hebrew_HKL
+        cls, child = self._classes("Progman", False)
+        try:
+            with cls, child, \
+                 patch.object(rule_engine.win32gui, "GetWindowText", return_value="Program Manager"), \
+                 patch.object(rule_engine.win32gui, "GetForegroundWindow", return_value=71), \
+                 patch.object(rule_engine, "_post_switch") as post, \
+                 patch.object(rule_engine.threading, "Thread") as thread_cls:
+                rule_engine.on_focus_change(None, rule_engine.win32con.EVENT_SYSTEM_FOREGROUND, 71, 0, 0, thread, 0)
+            post.assert_not_called()
+            thread_cls.assert_not_called()
+        finally:
+            rule_engine.content_decision.pop(thread, None)
+
+    def test_tech_terms_are_english_but_hebrew_words_are_still_caught(self):
+        for word in ("gpt", "sns", "tcp", "jsx"):
+            self.assertIsNone(gibberish_detector.english_word_end_suspect(word, len(word), False, word[-2:]), word)
+        for word in ("sdk", "dns", "rss"):  # דגל, גמד, רדד typed on English
+            self.assertEqual(gibberish_detector.english_word_end_suspect(word, len(word), False, word[-2:]),
+                             "no vowel", word)
 
 
 class ManualSwitchCounterTests(unittest.TestCase):

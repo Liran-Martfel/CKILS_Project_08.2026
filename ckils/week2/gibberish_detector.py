@@ -137,6 +137,12 @@ ENGLISH_WORD_END_OK = {
     # terminal and chat words the letter model would otherwise take for
     # Hebrew (/code-review, 2026-10-15: "npx" scored 1.96, over the line)
     "npx", "zsh", "ssh", "nvm", "pnpm", "rpm", "mph", "gps", "url", "urls", "afk", "cnn", "knn", "rgb", "usr",
+    # tech terms flagged by the no-vowel rule (2026-11-13: two wrong switches to
+    # Hebrew in an English statistics/AI chat). Left out on purpose: sdk, dns,
+    # rss — typed on Hebrew they are real words (דגל, גמד, רדד), so a Hebrew
+    # word typed on English must still be caught.
+    "gpt", "sns", "mvp", "jwt", "tcp", "ftp", "ssl", "cpp", "bfs", "dfs", "mvc", "fps", "ddl", "dml",
+    "tsx", "jsx", "pwsh",
 }
 COMMA_INSIDE = "comma inside"
 _INTERJECTION_HH = re.compile(r"^[aous]?h+$")  # ahh, ohh, uhh, shh, hhh

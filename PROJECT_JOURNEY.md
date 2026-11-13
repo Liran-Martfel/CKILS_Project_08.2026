@@ -3503,6 +3503,25 @@ GitHub version; only the safety guards stay (panic switch, never pressing Alt+Sh
 A lesson: a code-review fix that sounds right is still a change to behaviour, and needs measuring.
 3 tests replaced, 2 new. 362 pass.
 
+**2026-11-13 — v2.1.0 released; the next round of problems.** With the typing-area switch restored,
+v2.1 measured 8.6 manual presses per 100 automatic switches over 47 hours (8.11–13.11), against 9.8
+for the previous version, so it was released as v2.1.0 (signed, verified by downloading it the way the
+updater does). The user reported many problems anyway; every manual switch was traced:
+- *The desktop:* its icon labels ("Visual Studio Code") were read as English, and the user switched
+  straight back to Hebrew 4 times.
+- *File Open/Save dialogs:* decisions from the file names (added 2.11) were undone 4 times out of 6.
+  The name you type has nothing to do with the names already there.
+- *Two wrong switches to Hebrew in an English statistics chat (13.11 16:17):* a 3-letter tech term
+  with no vowel (likely "gpt"; typed letters are never saved, so the word itself is unknown).
+- *Does the model need retraining?* No. Reads undone within a minute were 2–3% at every confidence
+  level from 0.65 to 0.90+. The model isn't unsure where it fails; it is shown the wrong text (icons,
+  file names, Google's own Hebrew interface).
+
+Fixes: the desktop and file dialogs join the translate popup as windows CKILS leaves alone (no read,
+no switch, no re-assert, no typing-area switch; the typing safety net still works there). 17 tech terms
+added to the allowed English words. Left out on purpose: sdk, dns, rss, which typed on Hebrew are real
+words (דגל, גמד, רדד). The dialog-file-names tests were replaced. 364 pass.
+
 ---
 
 ## Future ideas (not yet implemented)

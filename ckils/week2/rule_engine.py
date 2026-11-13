@@ -1053,18 +1053,46 @@ def _is_file_explorer(hwnd):
         return False
 
 
-# Found live 2026-11-01 22:19: a file "Open" dialog flipped six times in 13
-# seconds — Hebrew file names, then the English shortcuts in its side panel.
-# A dialog that shows a file list is judged by its file names, like Explorer;
-# any other dialog (no list) is read as before.
+# Windows CKILS leaves alone: no switch, no read, no new visit — the language
+# you had stays, and the typing safety net still corrects what you type.
+#   - Chrome's translate popup (2026-11-02, EXCLUDED_WINDOW_TITLES).
+#   - The desktop (measured 2026-11-08 to 11-13): its icon labels ("Visual
+#     Studio Code") were read as English four times, and each time the user
+#     switched straight back to Hebrew.
+#   - File Open/Save dialogs (same measurement): reading their file names
+#     (2026-11-02) was undone 4 times out of 6 — the name you type in one has
+#     nothing to do with the names already there.
+DESKTOP_WINDOW_CLASSES = {"Progman", "WorkerW"}
 DIALOG_WINDOW_CLASS = "#32770"
+FILE_DIALOG_CHILD_CLASS = "DUIViewWndClassName"  # the file view inside every Open/Save dialog
 
 
-def _is_dialog(hwnd):
+def _is_file_dialog(hwnd):
     try:
-        return win32gui.GetClassName(hwnd) == DIALOG_WINDOW_CLASS
+        if win32gui.GetClassName(hwnd) != DIALOG_WINDOW_CLASS:
+            return False
+        found = []
+        # EnumChildWindows walks every descendant, however deep the file view sits
+        win32gui.EnumChildWindows(
+            hwnd, lambda child, _: found.append(child) if win32gui.GetClassName(child) == FILE_DIALOG_CHILD_CLASS
+            else None, None)
+        return bool(found)
     except Exception:
         return False
+
+
+def _leave_alone(hwnd, title):
+    """A short reason if CKILS should leave this window alone, else None."""
+    if DIRECTION_MARKS_PATTERN.sub("", title or "").strip() in EXCLUDED_WINDOW_TITLES:
+        return "excluded window title"
+    try:
+        if win32gui.GetClassName(hwnd) in DESKTOP_WINDOW_CLASSES:
+            return "the desktop"
+    except Exception:
+        return None
+    if _is_file_dialog(hwnd):
+        return "a file dialog"
+    return None
 
 
 def _explorer_file_names(hwnd):
@@ -1115,12 +1143,13 @@ def decide_with_content(hwnd, fallback_hkl, title, exe_name, thread_id):
     # Real finding, 2026-10-12: a disposable utility window (Chrome's own
     # "מתורגם"/"Translated" popup, see EXCLUDED_WINDOW_TITLES) is never worth
     # reading at all — skip before any control lookup or OCR work, not just
-    # reject its content afterward.
-    if DIRECTION_MARKS_PATTERN.sub("", title or "").strip() in EXCLUDED_WINDOW_TITLES:
+    # reject its content afterward. Same for the desktop and file dialogs
+    # (see _leave_alone).
+    leave_alone = _leave_alone(hwnd, title)
+    if leave_alone:
         if DEBUG:
-            print(f"  [content] skipped, excluded window title: {title!r}")
-        skip_logger.log_skip(exe_name, title, thread_id, skip_logger.REASON_REJECTED_NOISE,
-                             "excluded window title")
+            print(f"  [content] skipped, {leave_alone}: {title!r}")
+        skip_logger.log_skip(exe_name, title, thread_id, skip_logger.REASON_REJECTED_NOISE, leave_alone)
         return fallback_hkl, None
 
     try:
@@ -1142,13 +1171,9 @@ def decide_with_content(hwnd, fallback_hkl, title, exe_name, thread_id):
     full_control_rect = (rect.left, rect.top, rect.right, rect.bottom)
     screenshot_rect = None
     accessible_text = (control.Name or "").strip()
-    dialog_file_names = _explorer_file_names(hwnd) if _is_dialog(hwnd) else ""
     if _is_file_explorer(hwnd):
         text = _explorer_file_names(hwnd)
         source = "explorer_file_names"
-    elif dialog_file_names:
-        text = dialog_file_names
-        source = "dialog_file_names"
     elif _looks_like_real_content(accessible_text, title):
         text = accessible_text
         source = "accessible_text"
@@ -1563,9 +1588,9 @@ def on_focus_change(hook, event, hwnd, id_object, id_child, thread_id, timestamp
     # Found live 2026-11-02 07:43: Chrome's translate popup ("מתורגם") was
     # skipped for reading, yet the fast path still switched it to Hebrew from
     # its learned history, and its new title ended the real page's visit.
-    # A disposable popup changes nothing: no switch, no new visit.
+    # A window CKILS leaves alone changes nothing: no switch, no new visit.
     try:
-        if DIRECTION_MARKS_PATTERN.sub("", win32gui.GetWindowText(hwnd) or "").strip() in EXCLUDED_WINDOW_TITLES:
+        if _leave_alone(hwnd, win32gui.GetWindowText(hwnd)):
             return
     except Exception:
         pass
@@ -2086,6 +2111,8 @@ def _area_watch_loop():
             thread_id, pid = input_window.thread_and_pid(hwnd)
             if pid not in exe_of:
                 exe_of[pid] = psutil.Process(pid).name()
+            if _leave_alone(hwnd, title):
+                continue
             check_typing_area(hwnd, thread_id, exe_of[pid], title, auto.GetFocusedControl())
         except Exception:
             continue
@@ -2223,6 +2250,8 @@ def _poll_tick():
     # A page opened by the user's own Enter (a search, a sent message)
     # inherits what was typed just before it (found live 2026-10-23 07:25).
     keyboard_hook.note_title(hwnd, title)
+    if _leave_alone(hwnd, title):
+        return  # not even a re-assert after a carry-over: the language you had stays
 
     # Real bug found live, 2026-09-17: a manual Alt+Shift switch that doesn't
     # also change focus or title fires no Windows event at all, so this poll
