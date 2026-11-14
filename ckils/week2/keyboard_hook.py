@@ -38,6 +38,7 @@ minimum (which key, up or down, a timestamp) onto a small queue and returns
 immediately; a separate consumer thread does everything else.
 """
 import collections
+import concurrent.futures
 import ctypes
 import hashlib
 import json
@@ -146,7 +147,7 @@ def _hook_proc(n_code, w_param, l_param):
                 ctrl = bool(win32api.GetAsyncKeyState(VK_CONTROL) & 0x8000)
                 alt = bool(win32api.GetAsyncKeyState(VK_MENU) & 0x8000)
                 try:
-                    _event_queue.put_nowait((event.vk_code, event.scan_code, shift, ctrl, alt))
+                    _event_queue.put_nowait((event.vk_code, event.scan_code, shift, ctrl, alt, time.monotonic()))
                 except queue.Full:
                     pass  # a burst of keys is dropped rather than ever blocking real typing
     except Exception:
@@ -277,11 +278,57 @@ def _is_password_field_focused():
         now = time.time()
         if _password_cache["hwnd"] == hwnd and now - _password_cache["at"] < _PASSWORD_CHECK_SECONDS:
             return _password_cache["value"]
-        value = bool(auto.GetFocusedControl().IsPassword)
+        value = _ask_is_password()
     except Exception:
         value, now = True, time.time()
     _password_cache.update(hwnd=hwnd, at=now, value=value)
     return value
+
+
+# Found live 2026-11-14 15:47: for 74 seconds every part of CKILS stopped at
+# once — UI Automation calls wait for the focused app, and an app that stops
+# answering holds them all. The keys typed meanwhile were judged afterwards,
+# against whatever window was in front by then. The password question now
+# gets PASSWORD_ANSWER_SECONDS in a worker thread of its own; no answer in
+# time = treated as a password box (fails closed, as before), and the keys
+# behind it never wait.
+PASSWORD_ANSWER_SECONDS = 0.5
+_password_worker = concurrent.futures.ThreadPoolExecutor(
+    max_workers=1, initializer=lambda: auto.InitializeUIAutomationInCurrentThread())
+_password_pending = {"future": None}
+
+
+def _ask_is_password():
+    pending = _password_pending["future"]
+    if pending is not None and not pending.done():
+        raise TimeoutError("the last question is still unanswered")
+    future = _password_worker.submit(lambda: bool(auto.GetFocusedControl().IsPassword))
+    _password_pending["future"] = future
+    try:
+        return future.result(timeout=PASSWORD_ANSWER_SECONDS)
+    except concurrent.futures.TimeoutError:
+        _note_stall(skip_logger.REASON_UI_STALLED, "no answer from the focused app")
+        raise
+
+
+# Same finding: a key that reaches the checker this long after it was pressed
+# is dropped. Judged late, it would be judged against the wrong window, and
+# a switch for it would come too late to help anyway.
+STALE_KEY_SECONDS = 1.5
+_stall_logged = {}  # reason -> when it was last logged
+
+
+def _note_stall(reason, detail):
+    """Logs a stall at most once a minute, to the skip log (no typed text)."""
+    now = time.monotonic()
+    if now - _stall_logged.get(reason, -60.0) < 60.0:
+        return
+    _stall_logged[reason] = now
+    try:
+        exe_name, title, thread_id = _current_window_identity()
+    except Exception:
+        exe_name, title, thread_id = "", "", 0
+    skip_logger.log_skip(exe_name, title, thread_id, reason, detail)
 
 
 def process_key_event(vk_code, scan_code, state, current_hkl, ctrl_held, alt_held,
@@ -1103,7 +1150,9 @@ def _consumer_loop():
     except Exception:
         pass
     while True:
-        vk_code, scan_code, shift_pressed, ctrl_held, alt_held = _event_queue.get()
+        item = _event_queue.get()
+        vk_code, scan_code, shift_pressed, ctrl_held, alt_held = item[:5]
+        pressed_at = item[5] if len(item) > 5 else None
         try:
             # Real bug found live, 2026-09-25: keyboard layout is tracked PER
             # THREAD in Windows (the same fact rule_engine.py is built around
@@ -1127,6 +1176,11 @@ def _consumer_loop():
             if is_language_hotkey(vk_code, shift_pressed, alt_held, _previous_vk):
                 note_manual_switch(exe_name)
             _previous_vk = vk_code
+            if pressed_at is not None and time.monotonic() - pressed_at > STALE_KEY_SECONDS:
+                state.reset()  # the word it belonged to can't be judged any more
+                _note_stall(skip_logger.REASON_KEYSTROKE_BACKLOG,
+                            f"{time.monotonic() - pressed_at:.1f} s late")
+                continue
             if not (ctrl_held or alt_held) and vk_code not in _MODIFIER_ONLY_VKS:
                 _last_typed[(thread_id, _title_key(title))] = time.time()
 

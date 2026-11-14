@@ -1957,6 +1957,46 @@ class KeyboardHookDecisionTests(unittest.TestCase):
         with patch.object(keyboard_hook.auto, "GetFocusedControl", return_value=fake_control):
             self.assertTrue(keyboard_hook._is_password_field_focused())
 
+    def test_a_hung_app_never_holds_up_the_keys(self):
+        """Found live 2026-11-14 15:47: an app that stopped answering froze every
+        UI Automation call for 74 s. The password question now gets half a
+        second; no answer = treated as a password box, at once."""
+        import threading as _threading
+        release = _threading.Event()
+        def hang():
+            release.wait(5)
+            return type("F", (), {"IsPassword": False})()
+        keyboard_hook._password_cache.update(hwnd=None, at=0.0)
+        keyboard_hook._password_pending["future"] = None
+        try:
+            with patch.object(keyboard_hook.auto, "GetFocusedControl", side_effect=hang), \
+                 patch.object(keyboard_hook, "_note_stall") as stall:
+                start = time.monotonic()
+                self.assertTrue(keyboard_hook._is_password_field_focused())
+                keyboard_hook._password_cache.update(hwnd=None, at=0.0)
+                self.assertTrue(keyboard_hook._is_password_field_focused())  # still hung: no second wait
+                self.assertLess(time.monotonic() - start, keyboard_hook.PASSWORD_ANSWER_SECONDS + 0.4)
+                stall.assert_called_once()
+        finally:
+            release.set()
+            keyboard_hook._password_pending["future"].result(timeout=5)
+            keyboard_hook._password_cache.update(hwnd=None, at=0.0)
+
+    def test_a_key_that_arrives_too_late_is_dropped_not_judged(self):
+        """Same finding: keys judged after the freeze were judged against the
+        window in front by then. A key over 1.5 s late is dropped."""
+        old = time.monotonic() - keyboard_hook.STALE_KEY_SECONDS - 1
+        with patch.object(keyboard_hook, "_current_window_identity", return_value=("chrome.exe", "T", 1)), \
+             patch.object(keyboard_hook.win32api, "GetKeyboardLayout", return_value=keyboard_hook.ENGLISH_HKL_VALUE), \
+             patch.object(keyboard_hook, "_note_stall") as stall, \
+             patch.object(keyboard_hook, "process_key_event") as judged, \
+             patch.object(keyboard_hook._event_queue, "get", side_effect=[(0x41, 30, False, False, False, old),
+                                                                          StopIteration]):
+            with self.assertRaises(StopIteration):
+                keyboard_hook._consumer_loop()
+        judged.assert_not_called()
+        self.assertEqual(stall.call_args.args[0], skip_logger.REASON_KEYSTROKE_BACKLOG)
+
     def test_password_check_failure_fails_closed(self):
         """If UI Automation itself fails, this must not crash the consumer
         loop — and since /code-review 2026-10-21 it fails CLOSED: the key is
@@ -2516,7 +2556,9 @@ class Tier4ReviewFixTests(unittest.TestCase):
              patch.object(keyboard_hook.user32, "CallNextHookEx", return_value=0), \
              patch.object(keyboard_hook, "_event_queue", queue.Queue()) as q:
             keyboard_hook._hook_proc(0, keyboard_hook.WM_KEYDOWN, ctypes.addressof(event))
-            self.assertEqual(q.get_nowait(), (0x31, 2, True, False, False))
+            item = q.get_nowait()
+            self.assertEqual(item[:5], (0x31, 2, True, False, False))
+            self.assertAlmostEqual(item[5], time.monotonic(), delta=5)  # when it was pressed (2026-11-14)
 
     def test_one_shared_answer_for_letter_keys(self):
         """Finding 7: layout_remap.is_letter_key is the single answer, used by

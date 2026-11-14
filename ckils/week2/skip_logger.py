@@ -130,6 +130,8 @@ REASON_TYPED_RESPECTED = "typed_respected"          # Tier 3 held off: it disagr
 REASON_ENGLISH_MID_HEBREW = "english_mid_hebrew"    # Tier 4: capitals typed on purpose on the Hebrew layout — no switch
 REASON_OVERRIDE_OUTVOTED = "override_outvoted"      # Tier 4: 2 strong wrong-layout words after a "manual switch" — typing wins
 REASON_WEAKER_READ = "weaker_read"                  # Tier 3 held off: less confident than the read that already decided this visit
+REASON_KEYSTROKE_BACKLOG = "keystroke_backlog"      # Tier 4: keys reached the checker too late to judge — dropped, not judged against the wrong window
+REASON_UI_STALLED = "ui_stalled"                    # Tier 4: the password-box question got no answer in time — keys not judged meanwhile
 
 ENABLED = True
 KILL_SWITCH_FILENAME = "skip_logging.off"

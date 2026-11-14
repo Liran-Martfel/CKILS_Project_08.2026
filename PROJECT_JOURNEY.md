@@ -3522,6 +3522,21 @@ no switch, no re-assert, no typing-area switch; the typing safety net still work
 added to the allowed English words. Left out on purpose: sdk, dns, rss, which typed on Hebrew are real
 words (דגל, גמד, רדד). The dialog-file-names tests were replaced. 364 pass.
 
+**2026-11-14 — "It doesn't switch after 2–3 gibberish words, and it doesn't follow the focus."** The new
+build had only about 25 minutes of use, but they held one clear event. From 15:47:33 to 15:48:47
+every part of CKILS went silent at once (no reads, no switches, no typing checks), then everything
+resumed in the same second. Ten typing detections and three switches were judged in that second,
+credited to the taskbar's menu for VS Code, which happened to be in front by then. Keys were
+still queued during the freeze, so the hook itself kept working; what stopped was everything that asks UI
+Automation about the focused box, which waits for the focused app to answer. Smaller backlogs of the
+same kind: one each on 7.11 and 12.11, none in the 2.11–6.11 GitHub-version period.
+The typing checker no longer waits: the password-box question gets 0.5 s in a thread of its own (no
+answer = treated as a password box, failing closed as before), and a key reaching the checker more
+than 1.5 s after it was pressed is dropped instead of judged against the wrong window. Both are now
+logged (`ui_stalled`, `keystroke_backlog`, at most once a minute) to show how often it happens. Screen
+reads still wait on a hung app; switching on arrival never used UI Automation, so that is unaffected.
+2 new tests, 1 updated. 366 pass.
+
 ---
 
 ## Future ideas (not yet implemented)
