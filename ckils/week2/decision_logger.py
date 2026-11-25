@@ -128,7 +128,7 @@ def log_auto_change(exe_name, title, thread_id, previous_language, new_language,
         _last_auto_decision[thread_id] = entry
 
 
-def log_manual_override(exe_name, title, thread_id, new_language, seconds_since_arrival=None):
+def log_manual_override(exe_name, title, thread_id, new_language, seconds_since_arrival=None, by_press=False):
     """Call whenever a manual override is detected. Per design: no separate
     screenshot or detailed reasoning for the manual act itself — just the
     automatic decision (if any) that was in effect immediately before it,
@@ -147,6 +147,8 @@ def log_manual_override(exe_name, title, thread_id, new_language, seconds_since_
     }
     if seconds_since_arrival is not None:
         entry["seconds_since_arrival"] = round(seconds_since_arrival, 1)
+    if by_press:
+        entry["by_press"] = True  # confirmed by the user's own Alt+Shift (2026-11-25), not guessed
     _append(entry)
 
 

@@ -511,6 +511,7 @@ def _reset_on_focus_change(state, thread_id, last_thread_id):
 CORRECTION_TRIGGER_LENGTH = 5
 _AUTOCORRECT_FLAG_FILENAME = "enable_gibberish_autocorrect.on"
 _autocorrect_callback = None  # set by start(); see rule_engine.apply_tier4_correction
+_manual_switch_callback = None  # set by start(); see rule_engine.note_user_hotkey
 
 
 def autocorrect_target(result, current_hkl):
@@ -1178,6 +1179,11 @@ def _consumer_loop():
             last_thread_id = _reset_on_focus_change(state, thread_id, last_thread_id)
             if is_language_hotkey(vk_code, shift_pressed, alt_held, _previous_vk):
                 note_manual_switch(exe_name)
+                if _manual_switch_callback is not None:
+                    try:
+                        _manual_switch_callback(thread_id)
+                    except Exception:
+                        pass
             _previous_vk = vk_code
             if pressed_at is not None and time.monotonic() - pressed_at > STALE_KEY_SECONDS:
                 state.reset()  # the word it belonged to can't be judged any more
@@ -1435,7 +1441,7 @@ _exe_by_pid = {}
 _ENABLE_FLAG_FILENAME = "enable_gibberish_detection.on"
 
 
-def start(english_hkl, hebrew_hkl, on_autocorrect=None):
+def start(english_hkl, hebrew_hkl, on_autocorrect=None, on_manual_switch=None):
     """Starts Tier 4 — OFF BY DEFAULT. Requires an explicit opt-in file
     (_ENABLE_FLAG_FILENAME) next to CKILS, the inverse of skip_logger's
     kill-switch: this feature watches keystrokes, so it must be deliberately
@@ -1444,7 +1450,7 @@ def start(english_hkl, hebrew_hkl, on_autocorrect=None):
     rule_engine.apply_tier4_correction — only ever called while
     _AUTOCORRECT_FLAG_FILENAME also exists (checked live).
     """
-    global _started, ENGLISH_HKL_VALUE, HEBREW_HKL_VALUE, _autocorrect_callback, _TYPED_FILE
+    global _started, ENGLISH_HKL_VALUE, HEBREW_HKL_VALUE, _autocorrect_callback, _TYPED_FILE, _manual_switch_callback
     try:
         if _started:
             return
@@ -1454,6 +1460,7 @@ def start(english_hkl, hebrew_hkl, on_autocorrect=None):
             return
         ENGLISH_HKL_VALUE, HEBREW_HKL_VALUE = english_hkl, hebrew_hkl
         _autocorrect_callback = on_autocorrect
+        _manual_switch_callback = on_manual_switch
         _started = True
         # Load the letter model now, not at the first word end of the
         # session — parsing it there would hold up typing (/code-review).

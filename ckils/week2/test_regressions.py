@@ -968,8 +968,9 @@ class CarryOverTests(unittest.TestCase):
     def setUp(self):
         """Clears every piece of per-visit state and starts with no recorded posts."""
         for d in (rule_engine.last_set, rule_engine.last_switch_time, rule_engine.pending_override,
-                  rule_engine.reassert_attempts):
+                  rule_engine.reassert_attempts, rule_engine.user_pressed_hotkey):
             d.clear()
+        rule_engine.visit_started.pop(999, None)
         rule_engine.overridden.clear()
         rule_engine.matched_this_visit.clear()
         self.posts = []
@@ -984,8 +985,9 @@ class CarryOverTests(unittest.TestCase):
              patch.object(rule_engine, "log_override") as log_row, \
              patch.object(rule_engine, "save_learned_default") as learn_app, \
              patch.object(rule_engine, "save_page_learned_default") as learn_page, \
-             patch.object(rule_engine.decision_logger, "log_manual_override"):
+             patch.object(rule_engine.decision_logger, "log_manual_override") as log_manual:
             result = rule_engine._detect_and_record_manual_override(999, "Code.exe", "t", hkl, hwnd)
+        self.manual_logs = log_manual.call_args_list
         self.posts += post.call_args_list
         self.learned += learn_app.call_count + learn_page.call_count
         self.override_rows += log_row.call_count
@@ -1003,6 +1005,43 @@ class CarryOverTests(unittest.TestCase):
         self.assertFalse(result)
         self.assertNotIn(999, rule_engine.overridden)
         self.assertEqual((self.learned, self.override_rows), (0, 0))
+
+    def test_the_users_own_press_is_an_override_at_once(self):
+        """The user's call, 2026-11-25: the guess below missed a third of real
+        switches. A change right after the user's own Alt+Shift is theirs —
+        even seconds after arriving, even before the layout ever matched."""
+        rule_engine.user_pressed_hotkey.clear()
+        rule_engine.last_set[999] = rule_engine.English_HKL
+        rule_engine.visit_started[999] = time.time()  # just arrived
+        rule_engine.last_switch_time[999] = time.time()  # CKILS itself switched a moment ago
+        rule_engine.note_user_hotkey(999)
+        self.assertTrue(self._seen(rule_engine.Hebrew_HKL))
+        self.assertIn(999, rule_engine.overridden)
+        self.assertEqual(self.override_rows, 1)
+        self.assertEqual(self.posts, [])  # never switched back
+        self.assertNotIn(999, rule_engine.user_pressed_hotkey)  # used once
+        self.assertTrue(self.manual_logs[0].kwargs["by_press"])  # the log says it was certain
+
+    def test_an_old_press_is_not_proof(self):
+        rule_engine.user_pressed_hotkey.clear()
+        rule_engine.last_set[999] = rule_engine.English_HKL
+        self._aged()
+        rule_engine.user_pressed_hotkey[999] = time.time() - rule_engine.USER_PRESS_SECONDS - 1
+        self.assertFalse(self._seen(rule_engine.Hebrew_HKL, hwnd=None))
+        self.assertNotIn(999, rule_engine.overridden)
+
+    def test_the_hook_reports_the_users_press(self):
+        calls = []
+        with patch.object(keyboard_hook, "_manual_switch_callback", calls.append), \
+             patch.object(keyboard_hook, "_current_window_identity", return_value=("chrome.exe", "T", 4321)), \
+             patch.object(keyboard_hook.win32api, "GetKeyboardLayout", return_value=rule_engine.English_HKL), \
+             patch.object(keyboard_hook, "note_manual_switch"), \
+             patch.object(keyboard_hook, "_previous_vk", 0xA4), \
+             patch.object(keyboard_hook._event_queue, "get",
+                          side_effect=[(0xA0, 42, True, False, True, time.monotonic()), StopIteration]):
+            with self.assertRaises(StopIteration):
+                keyboard_hook._consumer_loop()
+        self.assertEqual(calls, [4321])
 
     def test_repeating_the_same_carry_over_never_becomes_an_override(self):
         """The old two-checks rule was fooled by this; carry-over must stay carry-over however often seen."""
@@ -1987,7 +2026,7 @@ class KeyboardHookDecisionTests(unittest.TestCase):
         window in front by then. A key over 1.5 s late is dropped."""
         old = time.monotonic() - keyboard_hook.STALE_KEY_SECONDS - 1
         with patch.object(keyboard_hook, "_current_window_identity", return_value=("chrome.exe", "T", 1)), \
-             patch.object(keyboard_hook.win32api, "GetKeyboardLayout", return_value=keyboard_hook.ENGLISH_HKL_VALUE), \
+             patch.object(keyboard_hook.win32api, "GetKeyboardLayout", return_value=rule_engine.English_HKL), \
              patch.object(keyboard_hook, "_note_stall") as stall, \
              patch.object(keyboard_hook, "process_key_event") as judged, \
              patch.object(keyboard_hook._event_queue, "get", side_effect=[(0x41, 30, False, False, False, old),
@@ -1996,6 +2035,17 @@ class KeyboardHookDecisionTests(unittest.TestCase):
                 keyboard_hook._consumer_loop()
         judged.assert_not_called()
         self.assertEqual(stall.call_args.args[0], skip_logger.REASON_KEYSTROKE_BACKLOG)
+        # the same key on time IS judged
+        with patch.object(keyboard_hook, "_current_window_identity", return_value=("chrome.exe", "T", 1)), \
+             patch.object(keyboard_hook.win32api, "GetKeyboardLayout", return_value=rule_engine.English_HKL), \
+             patch.object(keyboard_hook, "_detection_enabled", return_value=True), \
+             patch.object(keyboard_hook, "_is_password_field_focused", return_value=False), \
+             patch.object(keyboard_hook, "process_key_event", return_value=None) as judged, \
+             patch.object(keyboard_hook._event_queue, "get",
+                          side_effect=[(0x41, 30, False, False, False, time.monotonic()), StopIteration]):
+            with self.assertRaises(StopIteration):
+                keyboard_hook._consumer_loop()
+        judged.assert_called_once()
 
     def test_password_check_failure_fails_closed(self):
         """If UI Automation itself fails, this must not crash the consumer

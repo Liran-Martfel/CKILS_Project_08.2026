@@ -3553,6 +3553,18 @@ every length. Measured on the public word lists the model was built from: Englis
 96.1%; Hebrew typos and early spaces switched wrongly 69.6% -> 2.5% (גורמ, read "durn", still slips
 through). 1 new test. 367 pass.
 
+**2026-11-25 (later) — Your own Alt+Shift is a manual switch, for certain.** Since September, CKILS
+only guessed manual switches from the layout changing, and the guess had to be strict: Windows carries
+a language between windows, and in September 38 of 51 recorded "switches" were that carry-over. So a
+switch soon after arriving, or before the layout had ever matched, was treated as carry-over: not
+recorded, not learned from, sometimes even switched back. The Alt+Shift counter showed the cost: 38
+of 57 real presses recorded (2.11–6.11). The keyboard hook already sees the user's own presses (CKILS's
+are injected and never reach it), so now it tells the engine, and a layout change within 3 s of a press
+in that window is recorded at once: no carry-over guess, no 5-second wait, no second check, never
+switched back. The log marks these `"by_press": true`. The old guess stays for language-bar clicks.
+While adding the tests, the late-key test from 14.11 got the case it was missing: a key on time is
+judged. 3 new tests. 370 pass.
+
 ---
 
 ## Future ideas (not yet implemented)

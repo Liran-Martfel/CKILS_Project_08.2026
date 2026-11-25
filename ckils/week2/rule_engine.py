@@ -414,6 +414,21 @@ override_strikes = {}  # thread_id -> Tier 4 corrections blocked by the current 
 visit_started = {}     # thread_id -> when this visit began (for the override log)
 SWITCH_GRACE = 0.3     # seconds to ignore mismatches right after we switch
 
+# The user's call, 2026-11-25: a manual switch was only ever GUESSED from the
+# layout changing, and the guess missed a third of them (measured 2.11–6.11:
+# 38 recorded of 57 counted presses) — a switch soon after arriving looked
+# like carry-over and was even switched back. The keyboard hook now sees the
+# user's own Alt+Shift (CKILS's presses are injected and never reach it).
+# A layout change within USER_PRESS_SECONDS of such a press in that window is
+# the user's, for certain: recorded at once, never re-asserted against.
+USER_PRESS_SECONDS = 3.0
+user_pressed_hotkey = {}  # thread_id -> when the user last pressed the language hotkey there
+
+
+def note_user_hotkey(thread_id):
+    """Called by keyboard_hook for every Alt+Shift the user really pressed."""
+    user_pressed_hotkey[thread_id] = time.time()
+
 # Tier 4 Phase 2 (2026-10-14): thread_ids whose layout Tier 4 auto-corrected
 # from the user's own keystrokes this visit. Tier 3 stays away from these for
 # the rest of the visit (same lifecycle as `overridden`, cleared in
@@ -1479,24 +1494,29 @@ def _detect_and_record_manual_override(thread_id, exe_name, title, actual_hkl, h
         reassert_attempts.pop(thread_id, None)
         pending_override.pop(thread_id, None)
         return False
-    just_switched = time.time() - last_switch_time.get(thread_id, 0) < SWITCH_GRACE
-    if just_switched:
-        pending_override.pop(thread_id, None)  # Windows hasn't caught up to our own post yet — not an override
-        return False
-    arrived = visit_started.get(thread_id)
-    if thread_id not in matched_this_visit or (arrived and time.time() - arrived < ARRIVAL_RESYNC_SECONDS):
-        # Never matched since arrival, or only seconds since arriving: carry-over
-        # from another window (Windows re-syncing late), not a manual switch.
-        _handle_carry_over(thread_id, hwnd, exe_name, title, actual_hkl)
-        return False
+    pressed = user_pressed_hotkey.pop(thread_id, None)
+    by_press = pressed is not None and time.time() - pressed < USER_PRESS_SECONDS
+    if by_press:
+        pass  # the user's own press: no guessing below — see note_user_hotkey
+    else:
+        just_switched = time.time() - last_switch_time.get(thread_id, 0) < SWITCH_GRACE
+        if just_switched:
+            pending_override.pop(thread_id, None)  # Windows hasn't caught up to our own post yet — not an override
+            return False
+        arrived = visit_started.get(thread_id)
+        if thread_id not in matched_this_visit or (arrived and time.time() - arrived < ARRIVAL_RESYNC_SECONDS):
+            # Never matched since arrival, or only seconds since arriving: carry-over
+            # from another window (Windows re-syncing late), not a manual switch.
+            _handle_carry_over(thread_id, hwnd, exe_name, title, actual_hkl)
+            return False
 
-    pending_hkl, _ = pending_override.get(thread_id, (None, None))
-    if pending_hkl != actual_hkl:
-        # First time seeing this exact mismatch — note it, but a single
-        # snapshot isn't enough to commit to. Let the caller's normal
-        # correction path run this tick instead of freezing on one bad read.
-        pending_override[thread_id] = (actual_hkl, time.time())
-        return False
+        pending_hkl, _ = pending_override.get(thread_id, (None, None))
+        if pending_hkl != actual_hkl:
+            # First time seeing this exact mismatch — note it, but a single
+            # snapshot isn't enough to commit to. Let the caller's normal
+            # correction path run this tick instead of freezing on one bad read.
+            pending_override[thread_id] = (actual_hkl, time.time())
+            return False
 
     # Same mismatch confirmed independently on a second check — trust it now.
     pending_override.pop(thread_id, None)
@@ -1518,7 +1538,7 @@ def _detect_and_record_manual_override(thread_id, exe_name, title, actual_hkl, h
         save_page_learned_default(exe_name, title, override_language)
     arrived = visit_started.get(thread_id)
     decision_logger.log_manual_override(exe_name, title, thread_id, override_language,
-                                        time.time() - arrived if arrived else None)
+                                        time.time() - arrived if arrived else None, by_press=by_press)
     print(f"{exe_name}: manual override detected, leaving it alone")
     return True
 
@@ -2330,7 +2350,8 @@ if __name__ == "__main__":
     # packaged exe this module runs as __main__, so `import rule_engine` from
     # inside keyboard_hook would load a SECOND copy with its own empty
     # `overridden`/`last_set` — silently breaking override respect.
-    keyboard_hook.start(English_HKL, Hebrew_HKL, on_autocorrect=apply_tier4_correction)
+    keyboard_hook.start(English_HKL, Hebrew_HKL, on_autocorrect=apply_tier4_correction,
+                        on_manual_switch=note_user_hotkey)
     if keyboard_hook._started:
         # The typing-area watcher learns from Tier 4's typing record, so it
         # runs only when Tier 4 does.
