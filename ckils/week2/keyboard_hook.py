@@ -684,15 +684,18 @@ def word_end_check(state, current_hkl):
     english, hebrew = _readings(_word_keys(state))
     if gibberish_detector.looks_impossible(english, "english") is not None:
         return None  # not plausible English either — no evidence of a wrong layout
-    if state.letter_count == 2:
-        # Found live twice (2026-10-16, 2026-10-17): a 2-letter piece of a
-        # Hebrew word ("הצ" of הצד, a space typed too early) ends in a regular
-        # letter just like "an" (שמ) does. For 2 letters, the letter model
-        # must also prefer the English reading: "an" +0.96, "of" +2.04 —
-        # "הצ" -1.50, "המ" -1.08. Without the model file, as before.
-        margin = letter_model.other_reading_margin(_letters(english).lower(), _letters(hebrew), "hebrew")
-        if margin is not None and margin <= letter_model.MARK_THRESHOLD:
-            return None
+    # Found live twice (2026-10-16, 2026-10-17): a 2-letter piece of a Hebrew
+    # word ("הצ" of הצד, a space typed too early) ends in a regular letter just
+    # like "an" (שמ) does, so for 2 letters the letter model had to prefer the
+    # English reading ("an" +0.96, "of" +2.04 — "הצ" -1.50, "המ" -1.08).
+    # Measured 2026-11-25: at every length this rule was undone 21-29% of the
+    # time (11 of 47), against 5-11% for the other rules — a typo or an early
+    # space in Hebrew. With the model's agreement at every length, on the
+    # public word lists: English words caught 96.3% -> 96.1%, Hebrew typos and
+    # early spaces switched wrongly 69.6% -> 2.5%. Without the model file, as before.
+    margin = letter_model.other_reading_margin(_letters(english).lower(), _letters(hebrew), "hebrew")
+    if margin is not None and margin <= letter_model.MARK_THRESHOLD:
+        return None
     return {"current_language": "hebrew", "other_language": "english", "length": state.letter_count}
 
 

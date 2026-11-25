@@ -2364,6 +2364,16 @@ class Tier4AutocorrectWiringTests(unittest.TestCase):
         self._run([0x55, 0x50, 0x20])              # 'up' -> ופ
         self.assertEqual(self.calls, [])
 
+    def test_word_end_rule_leaves_a_hebrew_typo_alone(self):
+        """Measured 2026-11-25: this rule was undone 21-29% of the time — a
+        Hebrew word with a regular letter typed at the end (שלומ for שלום,
+        המשכ for המשך). The letter model must now agree at every length;
+        'can' and 'garden' above still switch. Not every case: גורמ reads
+        "durn", English-like enough to still switch (about 2.5% of such typos)."""
+        self._run([0x41, 0x4B, 0x55, 0x4E, 0x20])        # שלומ
+        self._run([0x56, 0x4E, 0x41, 0x46, 0x20])        # המשכ
+        self.assertEqual(self.calls, [])
+
     def test_word_end_rule_skips_abbreviations(self):
         """מס' — the apostrophe (the W key on Hebrew) ends the abbreviation
         right after a regular ס/מ; it must not count as a wrong-layout word."""

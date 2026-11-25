@@ -3537,6 +3537,22 @@ logged (`ui_stalled`, `keystroke_backlog`, at most once a minute) to show how of
 reads still wait on a hung app; switching on arrival never used UI Automation, so that is unaffected.
 2 new tests, 1 updated. 366 pass.
 
+**2026-11-25 — Eleven days on build 2f2bd40: a full check.** Overall it looked far worse: 20.3 manual
+presses per 100 automatic switches, against 8.6 for v2.1.0. Per app, per hour of use in that app, the
+picture is different: Chrome was flat across all versions (1.00, 1.12, 1.05 an hour), VS Code improved
+(0.57, 0.54, 0.38), and only the Claude desktop app got worse (0.67, 0.44, 1.16). The user also used that
+app 56 hours this time against 6–9, and most presses there were their own switching while writing mixed
+Hebrew/English prompts. The per-100 measure is skewed by such a shift: a chat window needs few automatic
+switches. From now on, compare per app, per hour.
+The fixes from 14.11 held: in 11 days the password question timed out 7 times and one key arrived late,
+with no misjudged backlog. The real failure found: in the Claude app, all 6 of the safety net's switches
+that the user undid were the Hebrew word-end rule (a Hebrew word ending in a regular מ/נ/צ/כ). Over all
+data since 16.10 that rule was undone 11 times out of 47 (21–29%), against 5–11% for every other rule:
+a typo or a space typed too early in Hebrew. The letter model had to agree only for 2-letter words; now at
+every length. Measured on the public word lists the model was built from: English words caught 96.3% ->
+96.1%; Hebrew typos and early spaces switched wrongly 69.6% -> 2.5% (גורמ, read "durn", still slips
+through). 1 new test. 367 pass.
+
 ---
 
 ## Future ideas (not yet implemented)
