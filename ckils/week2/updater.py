@@ -44,7 +44,7 @@ import zipfile
 
 import skip_logger
 
-VERSION = "2.1.0"  # bump with every release
+VERSION = "2.2.0"  # bump with every release
 REPO = "Liran-Martfel/CKILS_Project_08.2026"
 LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASE_PAGE = f"https://github.com/{REPO}/releases/tag/"
